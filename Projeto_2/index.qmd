@@ -354,7 +354,6 @@ output$serie_br <- renderPlot({
 
 :::::::::
 
-
 #### Linha 2 {height="35%"}
 
 ##### Coluna 1 {width="50%"}
