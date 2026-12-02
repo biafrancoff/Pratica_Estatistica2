@@ -1,0 +1,1487 @@
+---
+title: "Sufocação e outros riscos acidentais à respiração <img src='imagens/foto1.png' height='22px' style='vertical-align:middle; margin-right:6px; margin-bottom:3px;'/>"
+author: "Beatriz Franco"
+format:
+  dashboard:
+    theme:
+      - sketchy
+      - olympicdash.scss
+    orientation: columns
+    expandable: false
+    scrolling: false
+    nav-buttons:
+      - icon: linkedin
+        href: "https://www.linkedin.com/in/beatriz-francof/"
+      - icon: envelope
+        href: mailto:beatrizff@id.uff.br
+      - icon: github
+        href: https://github.com/biafrancoff
+server: shiny
+---
+
+```{r}
+#| context: setup
+
+library(bsicons)
+library(tidyverse)
+library(ggplot2)
+library(shadowtext)
+library(colorspace)
+library(ggspatial)
+library(sf)
+library(shiny)
+library(plotly)
+library(patchwork)
+library(ggiraph)
+library(geobr)
+
+shiny::addResourcePath("imagens", normalizePath("imagens"))
+
+shapes <- readRDS("data/shapes.rds")
+
+shape_rj <- readRDS("data/shape_rj.rds")
+
+
+# --------------------------------------------------
+# 3. Base de dados
+# --------------------------------------------------
+
+df <- readxl::read_xlsx("base_final.xlsx") |>
+  transmute(
+    ano       = as.integer(Ano),
+    codigo    = as.numeric(Codigo_local),
+    local     = as.character(Nome_local),
+    sexo      = as.character(Sexo),
+    faixa     = as.character(Faixa_etaria),
+    n         = as.numeric(Obitos),
+    populacao = as.numeric(Populacao),
+    taxa      = as.numeric(Taxa)
+  ) |>
+  mutate(
+    local = case_when(
+      codigo == 33 ~ "Rio de Janeiro (Estado)",
+      .default = local
+    ),
+
+    sexo = if_else(
+      sexo == "Total",
+      "Ambos",
+      sexo
+    ),
+
+    faixa = if_else(
+      faixa == "Total",
+      "todas as idades",
+      faixa
+    ),
+
+    codigo = case_when(
+      local == "Norte"        ~ 1,
+      local == "Nordeste"     ~ 2,
+      local == "Sudeste"      ~ 3,
+      local == "Sul"          ~ 4,
+      local == "Centro-Oeste" ~ 5,
+      .default = codigo
+    )
+  )
+
+
+# --------------------------------------------------
+# 4. Constantes do projeto
+# --------------------------------------------------
+
+ESTADOS <- c(
+  "Acre", "Alagoas", "Amapá", "Amazonas", "Bahia", "Ceará",
+  "Distrito Federal", "Espírito Santo", "Goiás", "Maranhão",
+  "Mato Grosso", "Mato Grosso do Sul", "Minas Gerais", "Pará",
+  "Paraíba", "Paraná", "Pernambuco", "Piauí", "Rio de Janeiro (Estado)",
+  "Rio Grande do Norte", "Rio Grande do Sul", "Rondônia", "Roraima",
+  "Santa Catarina", "São Paulo", "Sergipe", "Tocantins"
+)
+
+REGIOES <- c(
+  "Norte", "Nordeste", "Centro-Oeste", "Sudeste", "Sul"
+)
+
+NIVEIS_FAIXA <- c(
+  "<5 anos", "5 a 9 anos", "10 a 14 anos", "15 a 19 anos",
+  "20 a 24 anos", "25 a 29 anos", "30 a 34 anos", "35 a 39 anos",
+  "40 a 44 anos", "45 a 49 anos", "50 a 54 anos", "55 a 59 anos",
+  "60 a 64 anos", "65 a 69 anos", "70 a 74 anos", "75 a 79 anos",
+  "80 anos ou mais"
+)
+
+LABELS_FAIXA <- c(
+  "<5", "5-9", "10-14", "15-19",
+  "20-24", "25-29", "30-34", "35-39",
+  "40-44", "45-49", "50-54", "55-59",
+  "60-64", "65-69", "70-74", "75-79", "80+"
+)
+```
+
+# Contexto
+
+## Coluna 1 {.sidebar width="30%"}
+
+::: {style="text-align: center; font-size: 0.88rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: #ae8b2d; border-bottom: 1px solid #ae8b2d44; padding-bottom: 0.4rem; margin-bottom: 0.75rem;"}
+O que são a Sufocação e outros Riscos Acidentais à Respiração?
+:::
+
+**A sufocação e outros riscos acidentais à respiração envolvem situações como engasgamento, obstrução das vias respiratórias e aspiração de alimentos ou objetos, que podem dificultar ou impedir a passagem de ar.**
+
+**Esses eventos podem comprometer a oxigenação do organismo e representar riscos à saúde, tornando a prevenção e o reconhecimento de situações de emergência fundamentais.**
+
+**Código CID-10: `W75–W84` — Riscos acidentais à respiração**
+
+::: {style="text-align: center;"}
+![](imagens/sufocacao.gif){width="60%"}
+:::
+
+::: sidebar-footer
+**Fonte: OMS · SIM/DATASUS · `{microdatasus}`**
+:::
+
+## Coluna 2 {.tabset width="70%"}
+
+### Estatísticas
+
+#### Linha 1 {height="40%"}
+
+```{r}
+#| component: valuebox
+#| title: "Óbitos em 2024"
+
+total <- df |>
+  filter(
+    local == "Brasil",
+    ano == 2024,
+    faixa == "todas as idades",
+    sexo == "Ambos"
+  ) |>
+  summarise(valor = sum(n, na.rm = TRUE)) |>
+  pull(valor)
+
+list(
+  value = scales::number(total, big.mark = "."),
+  icon = "shield-exclamation",
+  color = "red"
+  )
+```
+
+```{r}
+#| component: valuebox
+#| title: "Faixa Etária com Mais Óbitos em 2024"
+
+faixa_maior <- df |>
+  filter(
+    local == "Brasil",
+    ano == 2024,
+    sexo == "Ambos",
+    faixa != "todas as idades"
+  ) |>
+  group_by(faixa) |>
+  summarise(
+    total_obitos = sum(n, na.rm = TRUE),
+    .groups = "drop"
+  ) |>
+  slice_max(total_obitos, n = 1, with_ties = FALSE)
+
+list(
+  value = faixa_maior$faixa,
+  icon = "people-fill",
+  color = "purple"
+)
+```
+
+```{r}
+#| component: valuebox
+#| title: "Região com Maior Taxa em 2024"
+
+regiao <- df |>
+  filter(
+    local %in% REGIOES,
+    ano == 2024,
+    faixa == "todas as idades",
+    sexo == "Ambos"
+  ) |>
+  mutate(taxa_calc = (n / populacao) * 100000) |>
+  slice_max(taxa_calc, n = 1, with_ties = FALSE)
+
+list(
+  value = regiao$local,
+  icon = "geo-alt",
+  color = "teal"
+)
+```
+
+```{r}
+#| component: valuebox
+#| title: "Sexo com Mais Óbitos em 2024"
+
+sexo_box <- df |>
+  filter(
+    local == "Brasil",
+    ano == 2024,
+    faixa == "todas as idades",
+    sexo %in% c("Masculino", "Feminino")
+  ) |>
+  group_by(sexo) |>
+  summarise(
+    obitos = sum(n, na.rm = TRUE),
+    .groups = "drop"
+  ) |>
+  slice_max(obitos, n = 1, with_ties = FALSE)
+
+list(
+  value = sexo_box$sexo,
+  icon = "person-fill",
+  color = "#2196F3"
+)
+```
+
+#### Linha 2 {height="60%"}
+
+```{r}
+#| expandable: true
+#| out-width: "100%"
+
+plotOutput("serie_br", width = "100%")
+```
+
+```{r}
+#| context: server
+
+output$serie_br <- renderPlot({
+  df |>
+    filter(
+      local == "Brasil",
+      faixa == "todas as idades",
+      sexo == "Ambos") |>
+    ggplot(aes(x = ano, y = n)) +
+    geom_line(aes(color = "Observado"), linewidth = 1.2) +
+    geom_point(aes(color = "Observado"), size = 2, alpha = 0.8) +
+    geom_smooth(
+      method   = "loess", se = FALSE,
+      aes(color = "Tendência (LOESS)"),
+      linetype = "dashed", linewidth = 0.8
+    ) +
+    annotate("rect",
+      xmin = 2020, xmax = 2022, ymin = -Inf, ymax = Inf,
+      alpha = 0.08, fill = "gray70"
+    ) +
+    annotate("text",
+      x = 2021, y = 11000, label = "COVID-19",
+      size = 3, color = "gray40", fontface = "italic"
+    ) +
+    scale_x_continuous(breaks = seq(2000, 2024, by = 3), expand = c(0, 0.5)) +
+    scale_y_continuous(labels = function(x) paste0(x / 1000, "mil"))+
+    scale_color_manual(
+      name   = NULL,
+      values = c("Observado" = "#2c3e50", "Tendência (LOESS)" = "#f39c12")
+    ) +
+    labs(
+      title    = "Total de Óbitos no Brasil",
+      subtitle = "Evolução anual (2000–2024) | Todas as idades, ambos os sexos",
+      x = NULL, y = NULL
+    ) +
+    theme_minimal(base_size = 12) +
+    theme(
+      plot.title           = element_text(face = "bold", size = 15, hjust = 0.5),
+      plot.subtitle        = element_text(color = "gray40", hjust = 0.5),
+      plot.caption         = element_text(color = "gray50", size = 8, hjust = 1),
+      panel.grid.major.y   = element_line(color = "gray90", linewidth = 0.4),
+      panel.grid.major.x   = element_blank(),
+      panel.grid.minor     = element_blank(),
+      axis.ticks.x         = element_line(color = "gray70"),
+      axis.text            = element_text(color = "gray30"),
+      plot.margin          = margin(10, 15, 10, 10),
+      legend.position      = c(0, 1),
+      legend.justification = c(0, 1)
+    )
+})
+```
+
+
+### Fatores Epidemiológicos
+
+#### Linha 1 {height="30%"}
+
+##### Coluna 1 {width="50%"}
+
+::: {style="text-align: center; border-bottom: 1px solid #ae8b2d44; padding-bottom: 0.4rem; margin-bottom: 0.75rem; text-transform: uppercase"}
+[Principais ocorrências]{style="font-size: 0.78rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: #ae8b2d !important;"}
+:::
+
+::: {style="border-left: 3px solid #ae8b2d; padding-left: 0.75rem; margin-bottom: 0.5rem; font-size: 0.86rem;"}
+[Engasgamento]{style="font-family: 'DM Serif Display', serif; font-weight: 700;"} **— dificuldade na passagem de ar causada por alimentos ou objetos**
+:::
+
+::: {style="border-left: 3px solid #c0392b; padding-left: 0.75rem; margin-bottom: 0.5rem; font-size: 0.86rem;"}
+[Obstrução das vias respiratórias]{style="font-family: 'DM Serif Display', serif; font-weight: 700;"} **— bloqueio parcial ou total da passagem de ar**
+:::
+
+::: {style="border-left: 3px solid #5793A1; padding-left: 0.75rem; margin-bottom: 0.5rem; font-size: 0.86rem;"}
+[Aspiração de alimentos]{style="font-family: 'DM Serif Display', serif; font-weight: 700;"} **— entrada de alimentos ou líquidos nas vias respiratórias**
+:::
+
+::: {style="border-left: 3px solid #52515e; padding-left: 0.75rem; margin-bottom: 0.5rem; font-size: 0.86rem;"}
+[Outros eventos acidentais]{style="font-family: 'DM Serif Display', serif; font-weight: 700;"} **— outras situações que podem comprometer a respiração**
+:::
+
+##### Coluna 2 {width="50%"}
+
+::: {style="text-align: center; border-bottom: 1px solid #ae8b2d44; padding-bottom: 0.4rem; margin-bottom: 0.75rem;"}
+[Grupos potencialmente mais vulneráveis]{style="font-size: 0.78rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: #ae8b2d !important;"}
+:::
+
+::::::::: {style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.4rem;min-height: 143px;"}
+
+::: {style="background: #f7f6f2; border-radius: 5px; padding: 0.4rem 0.7rem; font-size: 0.86rem; border-left: 2px solid #ae8b2d44;display: flex; align-items: left; justify-content: center; text-align: left;"}
+**Bebês e crianças pequenas**
+:::
+
+::: {style="background: #f7f6f2; border-radius: 5px; padding: 0.4rem 0.7rem; font-size: 0.86rem; border-left: 2px solid #ae8b2d44;display: flex; align-items: left; justify-content: center; text-align: left;"}
+**Pessoas idosas**
+:::
+
+::: {style="background: #f7f6f2; border-radius: 5px; padding: 0.4rem 0.7rem; font-size: 0.86rem; border-left: 2px solid #ae8b2d44;display: flex; align-items: left; justify-content: center; text-align: left;"}
+**Pessoas com limitações funcionais**
+:::
+
+::: {style="background: #f7f6f2; border-radius: 5px; padding: 0.4rem 0.7rem; font-size: 0.86rem; border-left: 2px solid #ae8b2d44;display: flex; align-items: left; justify-content: center; text-align: left;"}
+**Pessoas com alterações neurológicas**
+:::
+
+:::::::::
+
+
+#### Linha 2 {height="35%"}
+
+##### Coluna 1 {width="50%"}
+
+::: {style="text-align: center; border-bottom: 1px solid #ae8b2d44; padding-bottom: 0.4rem; margin-bottom: 0.75rem;"}
+[O que pode aumentar o risco]{style="font-size: 0.78rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: #ae8b2d !important;"}
+:::
+
+::: {style="min-height: 165px;"}
+- **Dificuldades de deglutição e mastigação**
+- **Consumo de alimentos que podem causar engasgos**
+- **Presença de objetos pequenos ao alcance de crianças** 
+- **Falta de supervisão durante a alimentação e brincadeiras**
+- **Condições neurológicas ou limitações funcionais em crianças e idosos**
+:::
+
+
+##### Coluna 2 {width="50%"}
+
+::: {style="text-align: center; border-bottom: 1px solid #ae8b2d44; padding-bottom: 0.4rem; margin-bottom: 0.75rem;"}
+[Prevenção e Ações de saúde pública]{style="font-size: 0.78rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: #ae8b2d !important;"}
+:::
+
+:::: {style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.6rem;"}
+
+::: {style="background: #f0f7f0; border-left: 3px solid #27ae60; border-radius: 0 5px 5px 0; padding: 0.6rem 0.55rem; font-size: 0.82rem; line-height: 1.7;"}
+
+[Prevenção]{style="font-family: 'DM Serif Display', serif; display: block; text-align: center; font-size: 0.86rem; font-weight: 700; margin-bottom: 0.4rem; font-family: 'DM Serif Display', serif;"}
+
+· **Manter um ambiente seguro**
+
+· **Ter cuidados durante a alimentação**
+
+· **Identificar dificuldades de deglutição**
+
+:::
+
+::: {style="background: #f0f4f7; border-left: 3px solid #2980b9; border-radius: 0 5px 5px 0; padding: 0.6rem 0.55rem; font-size: 0.82rem; line-height: 1.7;"}
+
+[Ações de saúde pública]{style="font-family: 'DM Serif Display', serif; display: block; text-align: center; font-size: 0.86rem; font-weight: 700; margin-bottom: 0.4rem; font-family: 'DM Serif Display', serif;"}
+
+· **Promover educação em saúde**
+
+· **Capacitar em primeiros socorros**
+
+· **Garantir atendimento de urgência**
+:::
+
+::::
+
+
+#### Linha 3 {height="35%"}
+
+##### Coluna 1 {width="100%"}
+
+::: {style="text-align: center; border-bottom: 1px solid #ae8b2d44; padding-bottom: 0.5rem; margin-bottom: 0.8rem;"}
+[SINAIS DE ALERTA]{style="font-size: 0.82rem; font-weight: 700; letter-spacing: 0.08em; color: #ae8b2d;"}
+:::
+
+:::: {style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.8rem;"}
+
+::: {style="background: #f7f6f2; border-radius: 6px; padding: 0.6rem; text-align: center;"}
+<img src="imagens/foto1.jpg" style="width: 80px; height: 80px; object-fit: contain; display: block; margin: 0 auto 0.4rem;">
+
+**Dificuldade para respirar**
+
+:::
+
+::: {style="background: #f7f6f2; border-radius: 6px; padding: 0.6rem; text-align: center;"}
+<img src="imagens/foto2.jpg" style="width: 80px; height: 80px; object-fit: contain; display: block; margin: 0 auto 0.4rem;">
+
+**Dificuldade para falar**
+
+:::
+
+::: {style="background: #f7f6f2; border-radius: 6px; padding: 0.6rem; text-align: center;"}
+<img src="imagens/foto3.jpg" style="width: 80px; height: 80px; object-fit: contain; display: block; margin: 0 auto 0.4rem;">
+
+**Tosse ineficaz**
+
+:::
+
+::::
+
+::: {style="margin-top: 0.9rem; padding: 0.7rem; background: #f0f4f7; border-left: 3px solid #2980b9; border-radius: 3px; text-align: center; font-size: 0.85rem;"}
+**Em situações de emergência, acione o SAMU (192).**
+:::
+
+
+# Taxas de Mortalidade
+
+## Coluna 1 {.sidebar width="20%"}
+
+::: {style="display: flex; align-items: center; justify-content: center; text-align: center; font-size: 0.78rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: #ae8b2d; border-top: 1px solid #ae8b2d44; border-bottom: 1px solid #ae8b2d44; padding: 0.6rem 0; margin-bottom: 1rem;"}
+Painel de Seleção
+:::
+
+```{r}
+selectInput(
+  "territorio",
+  "Nível Geográfico:",
+  choices = c("Brasil", "Regional", "Estadual"),
+  selected = "Brasil"
+)
+```
+
+---
+
+```{r}
+sliderInput(
+  "ano",
+  "Ano:",
+  min = 2000,
+  max = 2024,
+  value = 2024,
+  sep = "",
+  width = "100%"
+)
+
+actionButton(
+  "play",
+  label = NULL,
+  icon = icon("play"),
+  style = "width:100%; margin-top:4px;"
+)
+
+```
+
+```{r}
+#| context: server
+
+# estado do botão: tocando ou pausado
+playing <- reactiveVal(FALSE)
+
+observeEvent(input$play, {
+  playing(!playing())
+  
+  # troca o ícone
+  if (playing()) {
+    updateActionButton(session, "play", icon = icon("pause"))
+  } else {
+    updateActionButton(session, "play", icon = icon("play"))
+  }
+})
+
+# timer que dispara a cada 1 segundo quando playing == TRUE
+autoplay <- reactiveTimer(1000)
+
+observe({
+  autoplay()
+  req(playing())
+  
+  ano_atual <- isolate(input$ano)
+  
+  if (ano_atual < 2024) {
+    updateSliderInput(session, "ano", value = ano_atual + 1)
+  } else {
+    # chegou no fim — pausa e volta o ícone
+    playing(FALSE)
+    updateActionButton(session, "play", icon = icon("play"))
+  }
+})
+```
+
+---
+
+Pirâmide Etária
+
+```{r}
+selectInput(
+  "local",
+  "Local:",
+  choices = c("Brasil", REGIOES),
+  selected = "Brasil"
+)
+```
+
+::: sidebar-footer
+Fonte: OMS · SIM/DATASUS
+:::
+
+
+## Coluna 2 {.tabset width="80%"}
+
+### Espacial
+
+#### Linha 1 {height="50%"}
+
+##### Coluna 1 {width="50%"}
+
+```{r}
+#| expandable: true
+#| out-width: "100%"
+
+plotOutput("barras", width = "100%")
+```
+
+```{r}
+#| context: server
+
+output$barras <- renderPlot({
+
+  territorio <- switch(input$territorio,
+    "Estadual" = ESTADOS,
+    "Regional" = REGIOES,
+    "Brasil"   = "Brasil"
+  )
+
+  df_plot <- df |>
+    filter(
+      local %in% territorio,
+      ano   == input$ano,
+      sexo  == "Ambos",
+      faixa == "todas as idades"
+    ) |>
+    mutate(
+      taxa  = (n / populacao) * 100000,
+      local = reorder(local, taxa)
+    )
+
+  taxa_max <- max(df_plot$taxa)
+
+  ggplot(df_plot, aes(x = local, y = taxa, fill = taxa)) +
+    geom_col(width = 0.7) +
+    shadowtext::geom_shadowtext(
+      aes(label = round(taxa, 1), y = taxa - taxa_max * 0.02),
+      hjust      = 1.15,
+      color      = "white",
+      bg.color   = "#1e293b",
+      bg.r       = 0.1,
+      fontface   = "bold",
+      size       = 3.2
+    ) +
+    scale_fill_gradientn(
+      colors   = c("#fff1f1", "#fca5a5", "#ef4444", "#b91c1c", "#7f1d1d"),
+      name     = "Taxa por\n100 mil hab."
+    ) +
+    scale_y_continuous(
+      expand = expansion(mult = c(0, 0.08)),
+      labels = scales::number_format(accuracy = 0.1)
+    ) +
+    coord_flip(clip = "off") +
+    labs(
+      title = glue::glue("{input$territorio} · {input$ano}"),
+      x     = NULL,
+      y     = "Taxa por 100 mil habitantes"
+    ) +
+    theme_minimal(base_size = 11) +
+    theme(
+      plot.title          = element_text(face = "bold", size = 11,
+                                         color = "#1e293b", hjust = 0.5,
+                                         margin = margin(b = 8)),
+      plot.title.position = "plot",
+      plot.margin         = margin(8, 16, 8, 8),
+      panel.grid.major.y  = element_blank(),
+      panel.grid.major.x  = element_line(color = "#e2e8f0", linewidth = 0.5),
+      panel.grid.minor    = element_blank(),
+      axis.text.y         = element_text(size = 9, color = "#334155",
+                                         face = "bold"),
+      axis.text.x         = element_text(size = 8, color = "#64748b"),
+      axis.title.x        = element_text(size = 8, color = "#64748b",
+                                         margin = margin(t = 6)),
+      axis.ticks          = element_blank(),
+      legend.position     = "none"
+    )
+})
+```
+
+
+##### Coluna 2 {width="50%"}
+
+```{r}
+#| padding: 0
+
+plotOutput("mapa_br", width = "100%", height = "100%", fill = TRUE)
+```
+
+```{r}
+#| context: server
+#
+output$mapa_br <- renderPlot({
+
+  territorio <- switch(input$territorio,
+    "Estadual" = ESTADOS,
+    "Regional" = REGIOES,
+    "Brasil"   = "Brasil"
+  )
+
+  codigos_contorno <- switch(input$territorio,
+    "Brasil"   = integer(0),
+    "Regional" = 1:5,
+    "Estadual" = unique(shapes$codigo[!shapes$codigo %in% 0:5])
+  )
+
+  df_mapa <- shapes |>
+    right_join(
+      df |>
+        filter(
+          local %in% territorio,
+          ano   == input$ano,
+          sexo  == "Ambos",
+          faixa == "todas as idades"
+        ) |>
+        mutate(taxa = (n / populacao) * 100000),
+      by = "codigo"
+    )
+
+  ggplot() +
+    geom_sf(
+      data  = df_mapa,
+      aes(fill = taxa, geometry = geometry),
+      color = "white", linewidth = 0.15
+    ) +
+    geom_sf(
+      data = shapes |> filter(codigo %in% codigos_contorno),
+      fill = NA, color = "#94a3b8", linewidth = 0.3
+    ) +
+    geom_sf(
+      data = shapes |> filter(codigo == 0),
+      fill = NA, color = "#1e293b", linewidth = 0.8
+    ) +
+    scale_fill_gradientn(
+      colors   = c("#fff1f1", "#fca5a5", "#ef4444", "#b91c1c", "#7f1d1d"),
+      na.value = "#e2e8f0",
+      name     = "Taxa por\n100 mil hab.",
+      guide    = guide_colorbar(
+        barwidth        = unit(0.35, "cm"),
+        barheight       = unit(4, "cm"),
+        ticks           = FALSE,
+        frame.colour    = "#cbd5e1",
+        frame.linewidth = 0.4,
+        title.hjust     = 0.5,
+        title.theme     = element_text(size = 6.5, color = "#334155",
+                                       face = "bold", lineheight = 1.4),
+        label.theme     = element_text(size = 6.5, color = "#64748b")
+      )
+    ) +
+    annotation_north_arrow(
+      location    = "bl", which_north = "true",
+      pad_x = unit(0.4, "cm"), pad_y = unit(0.4, "cm"),
+      style = north_arrow_fancy_orienteering(
+        text_col  = "#334155", line_col = "#334155",
+        fill      = c("#b91c1c", "#f8fafc"), text_size = 6
+      ),
+      height = unit(1.0, "cm"), width = unit(1.0, "cm")
+    ) +
+    annotation_scale(
+      location = "br", width_hint = 0.2,
+      text_cex = 0.5, line_width = 0.5,
+      text_col = "#64748b", line_col = "#94a3b8"
+    ) +
+    labs(title = glue::glue("{input$territorio} · {input$ano}")) +
+    theme_void(base_size = 11) +
+    theme(
+      plot.title.position  = "plot",
+      plot.title           = element_text(face = "bold", size = 10,
+                                          color = "#1e293b", hjust = 0.5,
+                                          margin = margin(b = 4)),
+      plot.margin          = margin(8, 48, 8, 8),
+      legend.position      = "right",
+      legend.justification = "center",
+      legend.margin        = margin(0, 0, 0, 4)
+    )
+})
+```
+
+#### Linha2 {height="50%"}
+
+```{r}
+#| expandable: true
+
+plotlyOutput(
+  "serie",
+  width = "100%"
+)
+```
+
+```{r}
+#| context: server
+
+output$serie <- renderPlotly({
+
+  territorio <- switch(input$territorio,
+    "Estadual" = ESTADOS,
+    "Regional" = REGIOES,
+    "Brasil"   = "Brasil"
+  )
+
+  df_plot <- df |>
+    filter(
+      local %in% territorio,
+      faixa == "todas as idades",
+      sexo  == "Ambos"
+    ) |>
+    mutate(taxa = (n / populacao) * 100000)
+
+  # ── Cores base por região ───────────────────────────────────────────────────
+  COR_REGIAO <- c(
+    "Norte"        = "#2e7d32",
+    "Nordeste"     = "#e65100",
+    "Centro-Oeste" = "#6a1b9a",
+    "Sudeste"      = "#1565c0",
+    "Sul"          = "#ad1457"
+  )
+
+  ESTADO_REGIAO <- c(
+    "Acre"                    = "Norte",
+    "Amapá"                   = "Norte",
+    "Amazonas"                = "Norte",
+    "Pará"                    = "Norte",
+    "Rondônia"                = "Norte",
+    "Roraima"                 = "Norte",
+    "Tocantins"               = "Norte",
+    "Alagoas"                 = "Nordeste",
+    "Bahia"                   = "Nordeste",
+    "Ceará"                   = "Nordeste",
+    "Maranhão"                = "Nordeste",
+    "Paraíba"                 = "Nordeste",
+    "Pernambuco"              = "Nordeste",
+    "Piauí"                   = "Nordeste",
+    "Rio Grande do Norte"     = "Nordeste",
+    "Sergipe"                 = "Nordeste",
+    "Distrito Federal"        = "Centro-Oeste",
+    "Goiás"                   = "Centro-Oeste",
+    "Mato Grosso"             = "Centro-Oeste",
+    "Mato Grosso do Sul"      = "Centro-Oeste",
+    "Espírito Santo"          = "Sudeste",
+    "Minas Gerais"            = "Sudeste",
+    "Rio de Janeiro (Estado)" = "Sudeste",
+    "São Paulo"               = "Sudeste",
+    "Paraná"                  = "Sul",
+    "Rio Grande do Sul"       = "Sul",
+    "Santa Catarina"          = "Sul"
+  )
+
+  # ── Gera paleta ─────────────────────────────────────────────────────────────
+  cores_locais <- if (input$territorio == "Brasil") {
+
+    c("Brasil" = "#1e293b")
+
+  } else if (input$territorio == "Regional") {
+
+    COR_REGIAO[names(COR_REGIAO) %in% unique(df_plot$local)]
+
+  } else {
+    locais <- unique(df_plot$local)
+    unlist(lapply(names(COR_REGIAO), function(reg) {
+      estados_reg <- locais[ESTADO_REGIAO[locais] == reg]
+      if (length(estados_reg) == 0) return(NULL)
+      tons <- colorRampPalette(c(COR_REGIAO[reg], colorspace::lighten(COR_REGIAO[reg], 0.65)))(length(estados_reg))
+      setNames(tons, estados_reg)
+    }))
+  }
+
+  # ── Reordena local por região para a legenda ─────────────────────────────────
+  if (input$territorio == "Estadual") {
+    ordem <- unlist(lapply(names(COR_REGIAO), function(reg) {
+      sort(names(ESTADO_REGIAO)[ESTADO_REGIAO == reg])
+    }))
+    # mantém só os que estão no df
+    ordem <- ordem[ordem %in% unique(df_plot$local)]
+
+    df_plot <- df_plot |>
+      mutate(local = factor(local, levels = ordem))
+
+  } else if (input$territorio == "Regional") {
+    df_plot <- df_plot |>
+      mutate(local = factor(local, levels = names(COR_REGIAO)))
+  }
+
+  n_locais <- n_distinct(df_plot$local)
+
+  p <- ggplot(df_plot, aes(x = ano, y = taxa, color = local, group = local)) +
+    geom_line(linewidth = 1.1, alpha = 0.9) +
+    geom_point(size = 1.8, alpha = 0.75) +
+    geom_smooth(
+      method   = "loess", se = FALSE,
+      linetype = "dashed", linewidth = 0.7, alpha = 0.6
+    ) +
+    annotate("rect",
+      xmin = 2020, xmax = 2022, ymin = -Inf, ymax = Inf,
+      alpha = 0.08, fill = "gray70"
+    ) +
+    annotate("text",
+      x = 2021, y = Inf, label = "COVID-19",
+      vjust = 1.5, size = 3, color = "gray40", fontface = "italic"
+    ) +
+    geom_vline(
+      xintercept = input$ano,
+      color = "#ae8b2d", linewidth = 0.8, linetype = "dashed", alpha = 0.7
+    ) +
+    annotate("text",
+      x     = input$ano, y = Inf,
+      label = input$ano,
+      vjust = 2.5, size = 3,
+      color = "#ae8b2d", fontface = "bold"
+    ) +
+    scale_x_continuous(breaks = seq(2000, 2024, by = 3), expand = c(0, 0.5)) +
+    scale_y_continuous(labels = scales::comma) +
+    scale_color_manual(values = cores_locais, name = NULL) +
+    labs(
+      title = "Taxa de Mortalidade por 100 mil habitantes",
+      x = NULL, y = NULL
+    ) +
+    theme_minimal(base_size = 12) +
+    theme(
+      plot.title         = element_text(hjust = 0.5),
+      panel.grid.major.y = element_line(color = "gray90", linewidth = 0.4),
+      panel.grid.major.x = element_blank(),
+      panel.grid.minor   = element_blank(),
+      axis.ticks.x       = element_line(color = "gray70"),
+      axis.text          = element_text(color = "gray30"),
+      plot.margin        = margin(10, 15, 10, 10),
+      legend.position    = if (n_locais == 1) "none" else "right",
+      legend.text        = element_text(size = 9)
+    )
+
+  plotly::ggplotly(p)
+})
+```
+
+### Etário
+
+```{r}
+#| expandable: true
+
+plotOutput(
+  "piramide",
+  width = "100%",
+  height = "520px"
+)
+```
+
+```{r}
+#| context: server
+#
+output$piramide <- renderPlot({
+
+  req(input$local, input$ano)
+
+  df_plot <- df |>
+    filter(
+      local == input$local,
+      ano == input$ano,
+      faixa != "todas as idades",
+      sexo != "Ambos"
+    ) |>
+    mutate(
+      idade_rotulada = factor(
+        faixa,
+        levels = NIVEIS_FAIXA,
+        labels = LABELS_FAIXA
+      ),
+      taxa_calc = (n / populacao) * 100000
+    )
+
+  req(nrow(df_plot) > 0)
+
+  lim_x <- df |>
+    filter(
+      local == input$local,
+      faixa != "todas as idades",
+      sexo != "Ambos"
+    ) |>
+    mutate(
+      taxa_calc = (n / populacao) * 100000
+    ) |>
+    summarise(
+      max_taxa = max(taxa_calc, na.rm = TRUE)
+    ) |>
+    pull(max_taxa) * 1.08
+
+  if (
+    is.infinite(lim_x) ||
+    is.na(lim_x) ||
+    lim_x == 0
+  ) {
+    lim_x <- 10
+  }
+
+  breaks_x <- pretty(c(0, lim_x), n = 5)
+
+  theme_piramide <- theme_minimal(base_size = 12) +
+    theme(
+      axis.text.y = element_blank(),
+      axis.ticks.y = element_blank(),
+      axis.text.x = element_text(
+        color = "gray50",
+        size = 9
+      ),
+      panel.grid.major.y = element_blank(),
+      panel.grid.minor = element_blank()
+    )
+
+  p_masc <- df_plot |>
+    filter(sexo == "Masculino") |>
+    ggplot(
+      aes(
+        x = taxa_calc,
+        y = idade_rotulada
+      )
+    ) +
+    geom_bar(
+      stat = "identity",
+      width = 0.75,
+      fill = "#2196F3",
+      alpha = 0.92
+    ) +
+    geom_text(
+      aes(label = round(taxa_calc, 1)),
+      hjust = 1.2,
+      size = 3,
+      color = "white",
+      fontface = "bold"
+    ) +
+    scale_x_reverse(
+      breaks = breaks_x,
+      labels = breaks_x,
+      limits = c(lim_x, 0),
+      expand = expansion(mult = c(0.04, 0))
+    ) +
+    labs(
+      title = "Masculino",
+      x = NULL,
+      y = NULL
+    ) +
+    theme_piramide +
+    theme(
+      plot.title = element_text(
+        face = "bold",
+        hjust = 0.5,
+        color = "#2196F3",
+        size = 13
+      ),
+      plot.margin = margin(5, 0, 5, 10)
+    )
+
+  p_centro <- distinct(
+    df_plot,
+    idade_rotulada
+  ) |>
+    ggplot(
+      aes(
+        x = 0.5,
+        y = idade_rotulada
+      )
+    ) +
+    geom_text(
+      aes(label = idade_rotulada),
+      color = "#333333",
+      size = 3.1,
+      fontface = "bold"
+    ) +
+    scale_x_continuous(
+      limits = c(0, 1),
+      expand = c(0, 0)
+    ) +
+    labs(
+      title = "Idade",
+      x = NULL,
+      y = NULL
+    ) +
+    theme_void() +
+    theme(
+      plot.title = element_text(
+        face = "bold",
+        hjust = 0.5,
+        color = "gray40",
+        size = 13
+      ),
+      plot.margin = margin(5, 2, 5, 2)
+    )
+
+  p_fem <- df_plot |>
+    filter(sexo == "Feminino") |>
+    ggplot(
+      aes(
+        x = taxa_calc,
+        y = idade_rotulada
+      )
+    ) +
+    geom_bar(
+      stat = "identity",
+      width = 0.75,
+      fill = "#E91E63",
+      alpha = 0.92
+    ) +
+    geom_text(
+      aes(label = round(taxa_calc, 1)),
+      hjust = -0.2,
+      size = 3,
+      color = "white",
+      fontface = "bold"
+    ) +
+    scale_x_continuous(
+      breaks = breaks_x,
+      labels = breaks_x,
+      limits = c(0, lim_x),
+      expand = expansion(mult = c(0, 0.04))
+    ) +
+    labs(
+      title = "Feminino",
+      x = NULL,
+      y = NULL
+    ) +
+    theme_piramide +
+    theme(
+      plot.title = element_text(
+        face = "bold",
+        hjust = 0.5,
+        color = "#E91E63",
+        size = 13
+      ),
+      plot.margin = margin(5, 10, 5, 0)
+    )
+
+  (p_masc | p_centro | p_fem) +
+    plot_annotation(
+      title = "Taxa de Mortalidade por 100 mil Habitantes",
+      subtitle = glue::glue(
+        "{input$local} · {input$ano}"
+      ),
+      theme = theme(
+        plot.title = element_text(
+          face = "bold",
+          hjust = 0.5,
+          size = 16,
+          color = "#1e293b"
+        ),
+        plot.subtitle = element_text(
+          hjust = 0.5,
+          color = "gray50",
+          size = 10
+        )
+      )
+    ) +
+    plot_layout(
+      widths = c(5, 1.2, 5)
+    )
+})
+```
+
+# Rio de Janeiro
+
+## Coluna 1 {.sidebar width="20%"}
+
+::: {style="display: flex; align-items: center; justify-content: center; text-align: center; font-size: 0.78rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: #ae8b2d; border-top: 1px solid #ae8b2d44; border-bottom: 1px solid #ae8b2d44; padding: 0.6rem 0; margin-bottom: 1rem;"}
+Painel de Seleção
+:::
+
+```{r}
+selectInput(
+  "muni", "Município:",
+  choices = list(
+    "Estado" = list("Rio de Janeiro (Estado)" = "Rio de Janeiro (Estado)"),
+    "Municípios" = as.list(setNames(
+      unique(df$local[!df$local %in% c(ESTADOS, REGIOES, "Brasil")]),
+      unique(df$local[!df$local %in% c(ESTADOS, REGIOES, "Brasil")])
+    ))
+  ),
+  selected = "Rio de Janeiro (Estado)"
+)
+```
+
+---
+
+```{r}
+sliderInput(
+  "ano_rj", "Ano:",
+  min   = 2000,
+  max   = 2024,
+  value = 2024,
+  sep   = "",
+  width = "100%"
+)
+
+actionButton(
+  "play_rj", label = NULL,
+  icon  = icon("play"),
+  style = "width:100%; margin-top:4px;"
+)
+
+```
+
+```{r}
+#| context: server
+
+playing_rj <- reactiveVal(FALSE)
+
+observeEvent(input$play_rj, {
+  playing_rj(!playing_rj())
+  
+  if (playing_rj()) {
+    updateActionButton(session, "play_rj", icon = icon("pause"))
+  } else {
+    updateActionButton(session, "play_rj", icon = icon("play"))
+  }
+})
+
+autoplay_rj <- reactiveTimer(1000)
+
+observe({
+  autoplay_rj()
+  req(playing_rj())
+  
+  ano_atual <- isolate(input$ano_rj)
+  
+  if (ano_atual < 2024) {
+    updateSliderInput(session, "ano_rj", value = ano_atual + 1)
+  } else {
+    playing_rj(FALSE)
+    updateActionButton(session, "play_rj", icon = icon("play"))
+  }
+})
+```
+
+::: sidebar-footer
+Fonte: OMS · SIM/DATASUS · `{microdatasus}`
+:::
+
+## Coluna 2 {width="80%"}
+
+### Linha 1 {height="50%"}
+
+##### Coluna 1 {height="50%"}
+
+```{r}
+#| context: server
+
+card_style <- function(bg) {
+  glue::glue(
+    "background:{bg}; color:white; border-radius:8px;
+     padding:12px 16px; height:100%; display:flex;
+     flex-direction:column; justify-content:center;"
+  )
+}
+
+output$vbox_obitos_rj <- renderUI({
+  total <- df |>
+    filter(local == input$muni, ano == input$ano_rj,
+           faixa == "todas as idades", sexo == "Ambos") |>
+    pull(n)
+
+  div(style = card_style("#dc2626"),
+    div(style = "font-size:0.85rem; opacity:0.9; margin-bottom:4px;",
+        bsicons::bs_icon("shield-exclamation"), " Óbitos"),
+    div(style = "font-size:1.8rem; font-weight:bold; line-height:1.2;",
+        scales::number(total, big.mark = ".", decimal.mark = ",")),
+    div(style = "font-size:0.72rem; opacity:0.75; margin-top:4px;",
+    "Ambos os sexos · todas as idades")
+  )
+})
+
+output$vbox_masc_rj <- renderUI({
+  total <- df |>
+    filter(local == input$muni, ano == input$ano_rj,
+           faixa == "todas as idades", sexo == "Masculino") |>
+    pull(n)
+
+  div(style = card_style("#2196F3"),
+    div(style = "font-size:0.85rem; opacity:0.9; margin-bottom:4px;",
+        bsicons::bs_icon("person-fill"), " Óbitos Masculinos"),
+    div(style = "font-size:1.8rem; font-weight:bold; line-height:1.2;",
+        scales::number(total, big.mark = ".", decimal.mark = ",")),
+    div(style = "font-size:0.72rem; opacity:0.75; margin-top:4px;",
+    "todas as idades")
+  )
+})
+
+output$vbox_pop_rj <- renderUI({
+  total <- df |>
+    filter(local == input$muni, ano == input$ano_rj,
+           faixa == "todas as idades", sexo == "Ambos") |>
+    pull(populacao)
+
+  div(style = card_style("#0e7490"),
+    div(style = "font-size:0.85rem; opacity:0.9; margin-bottom:4px;",
+        bsicons::bs_icon("people-fill"), " População"),
+    div(style = "font-size:1.8rem; font-weight:bold; line-height:1.2;",
+        scales::number(total, big.mark = ".", decimal.mark = ",")),
+    div(style = "font-size:0.72rem; opacity:0.75; margin-top:4px;",
+        "Ambos os sexos · todas as idades")
+  )
+})
+
+output$vbox_fem_rj <- renderUI({
+  total <- df |>
+    filter(local == input$muni, ano == input$ano_rj,
+           faixa == "todas as idades", sexo == "Feminino") |>
+    pull(n)
+
+  div(style = card_style("#E91E63"),
+    div(style = "font-size:0.85rem; opacity:0.9; margin-bottom:4px;",
+        bsicons::bs_icon("person-fill"), " Óbitos Femininos"),
+    div(style = "font-size:1.8rem; font-weight:bold; line-height:1.2;",
+        scales::number(total, big.mark = ".", decimal.mark = ",")),
+    div(style = "font-size:0.72rem; opacity:0.75; margin-top:4px;",
+        "todas as idades")
+  )
+})
+```
+
+##### Coluna 1 {height="50%"}
+
+```{r}
+uiOutput("vbox_obitos_rj")
+```
+
+```{r}
+uiOutput("vbox_masc_rj")
+```
+
+##### Coluna 2 {height="50%"}
+
+```{r}
+uiOutput("vbox_pop_rj")
+```
+
+```{r}
+uiOutput("vbox_fem_rj")
+```
+
+#### Coluna 2 {width="50%"}
+
+```{r}
+#| padding: 0
+#| fill: true
+
+girafeOutput(
+  "mapa_rj",
+  width  = "100%",
+  height = "450px"
+)
+```
+
+```{r}
+#| context: server
+
+output$mapa_rj <- renderGirafe({
+  df_mapa_rj <- shape_rj |>
+    left_join(
+      df |>
+        filter(
+          ano   == input$ano_rj,
+          sexo  == "Ambos",
+          faixa == "todas as idades"
+        ) |>
+        mutate(taxa = (n / populacao) * 100000),
+      by = "codigo"
+    )
+
+  plot_mapa_rj <- ggplot() +
+    geom_sf_interactive(
+      data = df_mapa_rj,
+      aes(
+        fill    = taxa,
+        geometry = geometry,
+        tooltip = paste0("<b>", local, "</b><br>Taxa: ", round(taxa, 1), " por 100 mil"),
+        data_id = codigo
+      ),
+      color = "white", linewidth = 0.25
+    ) +
+    # Divisão municipal
+    geom_sf(
+      data = shape_rj,
+      fill = NA, color = "#8b9bab", linewidth = 0.45
+    ) +
+    # Contorno estadual
+    geom_sf(
+      data = shapes |> filter(codigo == 33),
+      fill = NA, color = "#5b6470", linewidth = 1.5
+    ) +
+    # Folga leste ligeiramente expandida (-40.35) para permitir deslocar a barra sem cortes
+    coord_sf(
+      xlim = c(-44.88, -40.35),
+      ylim = c(-23.36, -20.76),
+      expand = FALSE
+    ) +
+    scale_fill_gradientn(
+      colors   = c("#fff1f1", "#fca5a5", "#ef4444", "#b91c1c", "#7f1d1d"),
+      na.value = "#e2e8f0",
+      name     = "Taxa por\n100 mil hab.",
+      guide    = guide_colorbar(
+        barwidth        = unit(0.7, "cm"),
+        barheight       = unit(7, "cm"),
+        ticks           = TRUE,
+        frame.colour    = "#8b9bab",
+        frame.linewidth = 1.0,
+        title.hjust     = 0.5,
+        title.theme     = element_text(size = 15, color = "#334155",
+                                      face = "bold", lineheight = 2.5),
+        label.theme     = element_text(size = 12, color = "#64748b")
+      )
+    ) +
+    annotation_north_arrow(
+      location    = "tl", which_north = "true",
+      pad_x = unit(0.4, "cm"), pad_y = unit(0.4, "cm"),
+      style = north_arrow_fancy_orienteering(
+        text_col  = "#334155", line_col = "#334155",
+        fill      = c("#b91c1c", "#f8fafc"), text_size = 6
+      ),
+      height = unit(3.0, "cm"), width = unit(3.0, "cm")
+    ) +
+    annotation_scale(
+      location = "br", width_hint = 0.2,
+      text_cex = 0.5, line_width = 0.5,
+      text_col = "#64748b", line_col = "#94a3b8"
+    ) +
+    labs(title = glue::glue("Estado do Rio de Janeiro · {input$ano_rj}")) +
+    theme_void(base_size = 12) +
+    theme(
+      plot.title.position  = "plot",
+      plot.title           = element_text(face = "bold", size = 25, color = "#1e293b", hjust = 0.5, margin = margin(b = 8, t = 2)),
+      plot.margin          = margin(1, 4, 1, 1),
+      # Deslocada mais para o lado direito no espaço aberto
+      legend.position      = c(0.96, 0.42),
+      legend.justification = c(0.5, 0.5),
+      legend.background    = element_rect(fill = alpha("white", 0.7), color = "transparent")
+    )
+
+  girafe(
+    ggobj      = plot_mapa_rj,
+    width_svg  = 9,
+    height_svg = 9,
+    options = list(
+      opts_hover(css = "fill-opacity:0.85; stroke:#0f172a; stroke-width:1.5px;"),
+      opts_hover_inv(css = "fill-opacity:0.2;"),
+      opts_tooltip(
+        css       = "background:#1e293b; color:white; padding:6px 10px;
+                    border-radius:5px; font-size:12px; line-height:1.4;",
+        use_fill  = FALSE,
+        delay_mouseout = 500
+      ),
+      opts_sizing(rescale = TRUE, width = 1)
+    )
+  )
+})
+```
+
+
+### Linha 2 {height="50%"}
+
+```{r}
+#| expandable: true
+
+plotOutput("serie_rj", width = "100%")
+```
+
+```{r}
+#| context: server
+
+output$serie_rj <- renderPlot({
+
+  df_serie_rj <- df |>
+    filter(
+      local %in% input$muni,
+      faixa == "todas as idades",
+      sexo  == "Ambos"
+    ) |>
+    mutate(taxa = (n / populacao) * 100000)
+
+  ggplot(df_serie_rj, aes(x = ano, y = taxa)) +
+    geom_line(aes(color = "Observado"), linewidth = 1.2) +
+    geom_point(aes(color = "Observado"), size = 2, alpha = 0.8) +
+    geom_smooth(
+      method   = "loess", se = FALSE,
+      aes(color = "Tendência (LOESS)"),
+      linetype = "dashed", linewidth = 0.8
+    ) +
+    annotate("rect",
+      xmin = 2020, xmax = 2022, ymin = -Inf, ymax = Inf,
+      alpha = 0.08, fill = "gray70"
+    ) +
+    annotate("text",
+      x = 2021, y = Inf, label = "COVID-19",
+      vjust = 1.5, size = 3, color = "gray40", fontface = "italic"
+    ) +
+    scale_x_continuous(breaks = seq(2000, 2024, by = 3), expand = c(0, 0.5)) +
+    scale_y_continuous(labels = scales::number_format(big.mark = "")) +
+    scale_color_manual(
+      name   = NULL,
+      values = c("Observado" = "#2c3e50", "Tendência (LOESS)" = "#f39c12")
+    ) +
+    labs(
+      title    = glue::glue("Taxa de Mortalidade · {input$muni}"),
+      subtitle = "Evolução anual (2000–2024) | Todas as idades, ambos os sexos",
+      x = NULL, y = NULL
+    ) +
+    geom_vline(
+      xintercept = input$ano_rj,
+      color = "#ae8b2d", linewidth = 0.8, linetype = "dashed", alpha = 0.7
+    ) +
+    annotate("text",
+      x     = input$ano_rj, y = Inf,
+      label = input$ano_rj,
+      vjust = 2.5, size = 3,
+      color = "#ae8b2d", fontface = "bold"
+    ) +
+    geom_label(
+      data = df_serie_rj |> filter(ano == input$ano_rj),
+      aes(
+        x = ano,
+        y = taxa,
+        label = sprintf("%.1f", taxa)
+      ),
+      vjust = -0.8,
+      size = 3.5,
+      fontface = "bold",
+      fill = "#ae8b2d",
+      color = "#2c3e50",
+      label.size = 0.4,
+      label.padding = unit(0.15, "lines")
+    ) +
+    theme_minimal(base_size = 12) +
+    theme(
+      plot.title           = element_text(face = "bold", size = 15, hjust = 0.5),
+      plot.subtitle        = element_text(color = "gray40", hjust = 0.5),
+      panel.grid.major.y   = element_line(color = "gray90", linewidth = 0.4),
+      panel.grid.major.x   = element_blank(),
+      panel.grid.minor     = element_blank(),
+      axis.ticks.x         = element_line(color = "gray70"),
+      axis.text            = element_text(color = "gray30"),
+      plot.margin          = margin(10, 15, 10, 10),
+      legend.position      = "right",
+      legend.justification = "center",
+    )
+})
+```
+
+
