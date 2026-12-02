@@ -130,16 +130,16 @@ Mudanças no consumo de refrigerante durante a pandemia de COVID-19
 :::
 
 
-::: {.card-projeto .card-atividade-projeto .indisponivel}
+::: {.card-projeto .card-atividade-projeto}
 <div class="tipo-projeto">P2</div>
 
 ### Projeto II
 
 <div class="tema">
-Em breve
+Análise da Mortalidade por Sufocação e Outros Riscos Acidentais à Respiração  (2000–2024)
 </div>
 
-[ABRIR PROJETO →]()
+[ABRIR PROJETO →](https://biafrancoff-projeto-2.share.connect.posit.cloud/)
 :::
 
 :::
